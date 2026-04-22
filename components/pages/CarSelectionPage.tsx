@@ -1,15 +1,41 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { useGameStore, type Car } from '@/lib/store/gameStore';
+import { createClient } from '@/lib/supabase/client';
 
 export const CarSelectionPage = () => {
   const cars = useGameStore((state) => state.cars);
   const selectedCar = useGameStore((state) => state.selectedCar);
   const setSelectedCar = useGameStore((state) => state.setSelectedCar);
+  const setCars = useGameStore((state) => state.setCars);
   const setCurrentPage = useGameStore((state) => state.setCurrentPage);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const fetchCars = async () => {
+      try {
+        const supabase = createClient();
+        const { data, error: supabaseError } = await supabase
+          .from('cars')
+          .select('*')
+          .order('unlock_level', { ascending: true });
+
+        if (supabaseError) throw supabaseError;
+        if (data) setCars(data);
+      } catch (err) {
+        console.error('Failed to fetch cars:', err);
+        setError(err instanceof Error ? err.message : 'Failed to load cars');
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchCars();
+  }, [setCars]);
 
   const handleSelectCar = (car: Car) => {
     setSelectedCar(car);
@@ -24,6 +50,22 @@ export const CarSelectionPage = () => {
   const handleBack = () => {
     setCurrentPage('home');
   };
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 flex items-center justify-center">
+        <div className="text-white text-xl">Loading cars...</div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 flex items-center justify-center">
+        <div className="text-red-400 text-xl">Error: {error}</div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 p-8">

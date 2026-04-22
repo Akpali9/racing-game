@@ -7,14 +7,18 @@ import { useGameStore, type Car } from '@/lib/store/gameStore';
 import { createClient } from '@/lib/supabase/client';
 
 export const CarSelectionPage = () => {
-  const cars = useGameStore((state) => state.cars);
-  const selectedCar = useGameStore((state) => state.selectedCar);
-  const setSelectedCar = useGameStore((state) => state.setSelectedCar);
-  const setCars = useGameStore((state) => state.setCars);
-  const setCurrentPage = useGameStore((state) => state.setCurrentPage);
+  const {
+    cars,
+    selectedCar,
+    setSelectedCar,
+    setCars,
+    setCurrentPage,
+  } = useGameStore();
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // Fetch cars from Supabase when component mounts
   useEffect(() => {
     const fetchCars = async () => {
       try {
@@ -25,7 +29,7 @@ export const CarSelectionPage = () => {
           .order('unlock_level', { ascending: true });
 
         if (supabaseError) throw supabaseError;
-        if (data) setCars(data);
+        if (data) setCars(data as Car[]);
       } catch (err) {
         console.error('Failed to fetch cars:', err);
         setError(err instanceof Error ? err.message : 'Failed to load cars');

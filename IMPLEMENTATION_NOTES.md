@@ -12,6 +12,7 @@ This is a full-featured 3D racing game built with modern web technologies. The a
 - Implemented Row Level Security (RLS) policies for data protection
 - Created automatic profile triggers on user signup
 - Seeded initial car and track data
+- 
 
 **Database Tables:**
 - `profiles`: User accounts with level, XP, credits, and stats

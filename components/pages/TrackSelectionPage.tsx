@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { useGameStore, type Track } from '@/lib/store/gameStore';
+import { createClient } from '@/lib/supabase/client';
 
 export const TrackSelectionPage = () => {
   const tracks = useGameStore((state) => state.tracks);
@@ -11,15 +12,48 @@ export const TrackSelectionPage = () => {
   const selectedCar = useGameStore((state) => state.selectedCar);
   const setSelectedTrack = useGameStore((state) => state.setSelectedTrack);
   const setCurrentPage = useGameStore((state) => state.setCurrentPage);
+  const setRaceInProgress = useGameStore((state) => state.setRaceInProgress);
   const [aiDifficulty, setAiDifficulty] = useState('normal');
+  const [starting, setStarting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const handleSelectTrack = (track: Track) => {
     setSelectedTrack(track);
   };
 
-  const handleStartRace = () => {
-    if (selectedTrack && selectedCar) {
+  const handleStartRace = async () => {
+    if (!selectedTrack || !selectedCar) return;
+
+    setStarting(true);
+    setError(null);
+    try {
+      const supabase = createClient();
+      const { data: { user } } = await supabase.auth.getUser();
+
+      if (!user) {
+        setError('You must be logged in to race');
+        return;
+      }
+
+      // Insert a new race record
+      const { error: insertError } = await supabase.from('races').insert({
+        track_id: selectedTrack.id,
+        player_id: user.id,
+        car_id: selectedCar.id,
+        ai_difficulty: aiDifficulty,
+        status: 'in_progress',
+        started_at: new Date().toISOString(),
+      });
+
+      if (insertError) throw insertError;
+
+      setRaceInProgress(true);
       setCurrentPage('racing');
+    } catch (err) {
+      console.error('Failed to start race:', err);
+      setError('Could not start race. Please try again.');
+    } finally {
+      setStarting(false);
     }
   };
 
@@ -27,16 +61,13 @@ export const TrackSelectionPage = () => {
     setCurrentPage('car-select');
   };
 
+  // Helper functions for difficulty UI
   const getDifficultyColor = (difficulty: string) => {
     switch (difficulty) {
-      case 'easy':
-        return 'bg-green-600';
-      case 'normal':
-        return 'bg-yellow-600';
-      case 'hard':
-        return 'bg-red-600';
-      default:
-        return 'bg-slate-600';
+      case 'easy': return 'bg-green-600';
+      case 'normal': return 'bg-yellow-600';
+      case 'hard': return 'bg-red-600';
+      default: return 'bg-slate-600';
     }
   };
 
@@ -87,6 +118,13 @@ export const TrackSelectionPage = () => {
             ))}
           </div>
         </div>
+
+        {/* Error display */}
+        {error && (
+          <div className="mb-4 p-3 bg-red-500/20 border border-red-500 rounded text-red-400 text-center">
+            {error}
+          </div>
+        )}
 
         {/* Tracks Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
@@ -154,10 +192,10 @@ export const TrackSelectionPage = () => {
           </Button>
           <Button
             onClick={handleStartRace}
-            disabled={!selectedTrack}
+            disabled={!selectedTrack || starting}
             className="px-8 py-3 text-lg font-bold bg-red-600 hover:bg-red-700 text-white disabled:opacity-50"
           >
-            START RACE
+            {starting ? 'STARTING...' : 'START RACE'}
           </Button>
         </div>
       </div>

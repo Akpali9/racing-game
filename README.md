@@ -1,6 +1,4 @@
-# racing-game
 
-This is a [Next.js](https://nextjs.org) 
 
 
 

@@ -1,4 +1,4 @@
-## Getting Started9
+## Getting Started
 
 First, run the development server:
 

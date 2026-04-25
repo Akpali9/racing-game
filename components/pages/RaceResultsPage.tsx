@@ -6,31 +6,38 @@ import { useGameStore } from '@/lib/store/gameStore';
 import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 
-interface Result {
-  position: number;
-  time: string;
-  xpEarned: number;
-  creditsEarned: number;
-}
-
 export const RaceResultsPage = () => {
-  const setCurrentPage = useGameStore((state) => state.setCurrentPage);
-  const player = useGameStore((state) => state.player);
-  const selectedCar = useGameStore((state) => state.selectedCar);
-  const selectedTrack = useGameStore((state) => state.selectedTrack);
-  const raceResults = useGameStore((state) => state.raceResults);
-  const setRaceResults = useGameStore((state) => state.setRaceResults);
+  const {
+    player,
+    selectedCar,
+    selectedTrack,
+    raceResults,
+    setRaceResults,
+    setPlayer,
+    setCurrentPage,
+  } = useGameStore();
+
   const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
+  // Save results to Supabase and update store
   useEffect(() => {
-    const saveRaceResults = async () => {
-      if (!player || !selectedCar || !selectedTrack || !raceResults || isSaving) return;
+    if (!raceResults) return; // no results yet
+    if (isSaving) return;     // already saving
+    if (!player || !selectedCar || !selectedTrack) {
+      setError('Missing race data. Please return to home.');
+      return;
+    }
 
+    const saveResults = async () => {
       setIsSaving(true);
-      try {
-        const supabase = createClient();
+      setError(null);
 
-        const { error } = await supabase.from('races').insert({
+      const supabase = createClient();
+
+      try {
+        // 1. Insert race record
+        const { error: insertError } = await supabase.from('races').insert({
           player_id: player.id,
           track_id: selectedTrack.id,
           car_id: selectedCar.id,
@@ -39,32 +46,45 @@ export const RaceResultsPage = () => {
           xp_earned: raceResults.xpEarned,
           credits_earned: raceResults.creditsEarned,
           status: 'completed',
+          completed_at: new Date().toISOString(),
         });
+        if (insertError) throw insertError;
 
-        if (error) throw error;
-
-        // Update player stats
+        // 2. Update player stats in profiles table
+        const newTotalRaces = player.total_races + 1;
         const newWins = player.total_wins + (raceResults.position === 1 ? 1 : 0);
         const newXP = player.total_xp + raceResults.xpEarned;
         const newCredits = player.credits + raceResults.creditsEarned;
 
-        await supabase
+        const { error: updateError } = await supabase
           .from('profiles')
           .update({
-            total_races: player.total_races + 1,
+            total_races: newTotalRaces,
             total_wins: newWins,
             total_xp: newXP,
             credits: newCredits,
           })
           .eq('id', player.id);
-      } catch (error) {
-        console.error('Failed to save race results:', error);
+        if (updateError) throw updateError;
+
+        // 3. Update local store with new player stats
+        setPlayer({
+          ...player,
+          total_races: newTotalRaces,
+          total_wins: newWins,
+          total_xp: newXP,
+          credits: newCredits,
+        });
+      } catch (err) {
+        console.error('Failed to save race results:', err);
+        setError('Could not save your results. Refresh to see your progress.');
+      } finally {
+        setIsSaving(false);
       }
-      setIsSaving(false);
     };
 
-    saveRaceResults();
-  }, []);
+    saveResults();
+  }, [raceResults]); // only run when results first appear
 
   const handleContinue = () => {
     setRaceResults(null);
@@ -76,9 +96,24 @@ export const RaceResultsPage = () => {
     setCurrentPage('track-select');
   };
 
+  if (error) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-slate-900 to-slate-800 flex items-center justify-center p-8">
+        <Card className="bg-slate-800/50 border-red-500/30 p-8 max-w-md text-center">
+          <div className="text-red-400 text-4xl mb-4">⚠️</div>
+          <h2 className="text-2xl font-bold text-white mb-4">Save Error</h2>
+          <p className="text-slate-300 mb-6">{error}</p>
+          <Button onClick={handleContinue} variant="outline">
+            Back to Home
+          </Button>
+        </Card>
+      </div>
+    );
+  }
+
   if (!raceResults) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 flex items-center justify-center">
+      <div className="min-h-screen bg-gradient-to-br from-slate-900 to-slate-800 flex items-center justify-center">
         <div className="text-white text-center">
           <div className="text-4xl mb-4 animate-spin">⏳</div>
           <p>Loading race results...</p>
@@ -92,13 +127,13 @@ export const RaceResultsPage = () => {
     1: 'text-yellow-400',
     2: 'text-gray-400',
     3: 'text-orange-400',
-  }[raceResults.position as keyof typeof positionColor] || 'text-slate-400';
+  }[raceResults.position] || 'text-slate-400';
 
   const positionMedal = {
     1: '🥇',
     2: '🥈',
     3: '🥉',
-  }[raceResults.position as keyof typeof positionMedal] || '🏁';
+  }[raceResults.position] || '🏁';
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 p-8">
@@ -115,25 +150,18 @@ export const RaceResultsPage = () => {
         {/* Results Card */}
         <Card className="bg-slate-700/50 border-cyan-500/30 p-8 mb-8">
           <div className="grid grid-cols-2 gap-6 mb-8">
-            {/* Position */}
             <div className="text-center">
               <p className="text-cyan-400 text-sm font-semibold mb-2">FINAL POSITION</p>
               <p className={`text-5xl font-bold ${positionColor}`}>{raceResults.position}</p>
             </div>
-
-            {/* Time */}
             <div className="text-center">
               <p className="text-cyan-400 text-sm font-semibold mb-2">RACE TIME</p>
               <p className="text-4xl font-bold text-white">{raceResults.time}s</p>
             </div>
-
-            {/* XP Earned */}
             <div className="text-center">
               <p className="text-cyan-400 text-sm font-semibold mb-2">EXPERIENCE</p>
               <p className="text-3xl font-bold text-green-400">+{raceResults.xpEarned} XP</p>
             </div>
-
-            {/* Credits Earned */}
             <div className="text-center">
               <p className="text-cyan-400 text-sm font-semibold mb-2">CREDITS</p>
               <p className="text-3xl font-bold text-yellow-400">+${raceResults.creditsEarned}</p>
@@ -169,16 +197,24 @@ export const RaceResultsPage = () => {
             onClick={handleContinue}
             variant="outline"
             className="flex-1 py-3 text-lg font-bold"
+            disabled={isSaving}
           >
             Back to Home
           </Button>
           <Button
             onClick={handleRaceAgain}
             className="flex-1 py-3 text-lg font-bold bg-cyan-600 hover:bg-cyan-700 text-white"
+            disabled={isSaving}
           >
             Race Again
           </Button>
         </div>
+
+        {isSaving && (
+          <div className="fixed bottom-4 right-4 bg-slate-800/90 text-white px-4 py-2 rounded-lg text-sm animate-pulse">
+            Saving your race data...
+          </div>
+        )}
       </div>
     </div>
   );

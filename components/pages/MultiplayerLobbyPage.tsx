@@ -2,229 +2,158 @@
 
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
+import { Card } from '@/components/ui/card';  // fixed import
 import { useGameStore } from '@/lib/store/gameStore';
 import { createClient } from '@/lib/supabase/client';
 
-interface MultiplayerRace {
+interface PlayerCar {
   id: string;
-  track_id: string;
-  status: string;
-  max_players: number;
-  current_players: number;
-  host_id: string;
-  created_at: string;
-  tracks: {
+  car_id: string;
+  is_favorite: boolean;
+  cars: {
+    id: string;
     name: string;
-    difficulty: number;
-  };
-  profiles: {
-    username: string;
-    level: number;
+    color: string;
+    description: string;
+    speed: number;
+    acceleration: number;
+    handling: number;
+    unlock_level: number;
+    unlock_cost: number;
   };
 }
 
-export const MultiplayerLobbyPage = () => {
+export const GaragePage = () => {
   const player = useGameStore((state) => state.player);
+  const cars = useGameStore((state) => state.cars);
   const setCurrentPage = useGameStore((state) => state.setCurrentPage);
-  const tracks = useGameStore((state) => state.tracks);
-  const [races, setRaces] = useState<MultiplayerRace[]>([]);
+  const [playerCars, setPlayerCars] = useState<PlayerCar[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [creatingRace, setCreatingRace] = useState(false);
-  const [selectedTrack, setSelectedTrack] = useState<string>('');
+  const [selectedFavoriteCar, setSelectedFavoriteCar] = useState<string | null>(null);
 
   useEffect(() => {
-    loadRaces();
-    const interval = setInterval(loadRaces, 3000);
-    return () => clearInterval(interval);
-  }, []);
+    const loadPlayerCars = async () => {
+      if (!player) return;
 
-  const loadRaces = async () => {
+      try {
+        const supabase = createClient();
+
+        const { data: carsData, error: carsError } = await supabase
+          .from('player_cars')
+          .select(`
+            id,
+            car_id,
+            is_favorite,
+            cars(id, name, color, description, speed, acceleration, handling, unlock_level, unlock_cost)
+          `)
+          .eq('player_id', player.id);
+
+        if (carsError) throw carsError;
+        setPlayerCars(carsData || []);
+
+        const favorite = (carsData || []).find((c) => c.is_favorite);
+        if (favorite) setSelectedFavoriteCar(favorite.car_id);
+      } catch (error) {
+        console.error('Error loading player cars:', error);
+      }
+      setIsLoading(false);
+    };
+
+    loadPlayerCars();
+  }, [player]);
+
+  const handleBack = () => {
+    setCurrentPage('home');
+  };
+
+  const handleBuyCar = async (car: any) => {
+    if (!player) return;
+
+    if (player.credits < car.unlock_cost) {
+      alert('Not enough credits!');
+      return;
+    }
+
     try {
       const supabase = createClient();
-      const { data, error } = await supabase
-        .from('multiplayer_races')
+
+      // Add car to player
+      const { error: addError } = await supabase.from('player_cars').insert({
+        player_id: player.id,
+        car_id: car.id,
+      });
+
+      if (addError) throw addError;
+
+      // Update player credits
+      const { error: updateError } = await supabase
+        .from('profiles')
+        .update({ credits: player.credits - car.unlock_cost })
+        .eq('id', player.id);
+
+      if (updateError) throw updateError;
+
+      // Reload cars
+      const { data: carsData } = await supabase
+        .from('player_cars')
         .select(`
           id,
-          track_id,
-          status,
-          max_players,
-          current_players,
-          host_id,
-          created_at,
-          tracks(name, difficulty),
-          profiles!multiplayer_races_host_id_fkey(username, level)
+          car_id,
+          is_favorite,
+          cars(id, name, color, description, speed, acceleration, handling, unlock_level, unlock_cost)
         `)
-        .eq('status', 'waiting')
-        .order('created_at', { ascending: false })
-        .limit(10);
+        .eq('player_id', player.id);
 
-      if (error) throw error;
-      setRaces(data || []);
+      setPlayerCars(carsData || []);
     } catch (error) {
-      console.error('Error loading races:', error);
-    } finally {
-      setIsLoading(false);
+      console.error('Error buying car:', error);
+      alert('Failed to buy car');
     }
   };
 
-  const handleCreateRace = async () => {
-    if (!player) {
-      alert('Please log in first');
-      return;
-    }
-    if (!selectedTrack) {
-      alert('Please select a track');
-      return;
-    }
-
-    setCreatingRace(true);
-    try {
-      const supabase = createClient();
-      const { error } = await supabase.from('multiplayer_races').insert({
-        track_id: selectedTrack,
-        host_id: player.id,
-        status: 'waiting',
-        current_players: 1,
-        max_players: 4,
-      });
-      if (error) throw error;
-
-      // Auto-join the race as host
-      const { data: newRace } = await supabase
-        .from('multiplayer_races')
-        .select('id')
-        .eq('host_id', player.id)
-        .eq('status', 'waiting')
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .single();
-
-      if (newRace) {
-        // Get player's default car (first owned car)
-        const { data: defaultCar } = await supabase
-          .from('player_cars')
-          .select('car_id')
-          .eq('player_id', player.id)
-          .limit(1)
-          .single();
-
-        if (defaultCar) {
-          await supabase.from('race_participants').insert({
-            race_id: newRace.id,
-            player_id: player.id,
-            car_id: defaultCar.car_id,
-          });
-        }
-      }
-
-      setSelectedTrack('');
-      await loadRaces();
-      alert('Race created! Waiting for players...');
-    } catch (error) {
-      console.error('Error creating race:', error);
-      alert('Failed to create race');
-    } finally {
-      setCreatingRace(false);
-    }
-  };
-
-  const handleJoinRace = async (raceId: string) => {
+  const handleSetFavorite = async (carId: string) => {
     if (!player) return;
 
     try {
       const supabase = createClient();
 
-      // Check if already a participant
-      const { data: existing } = await supabase
-        .from('race_participants')
-        .select('id')
-        .eq('race_id', raceId)
-        .eq('player_id', player.id)
-        .maybeSingle();
-
-      if (existing) {
-        alert('You are already in this race');
-        return;
-      }
-
-      // Get the race to check current players count
-      const { data: raceData, error: raceError } = await supabase
-        .from('multiplayer_races')
-        .select('current_players, max_players')
-        .eq('id', raceId)
-        .single();
-      if (raceError) throw raceError;
-      if (raceData.current_players >= raceData.max_players) {
-        alert('Race is full');
-        return;
-      }
-
-      // Get player's default car
-      const { data: carData } = await supabase
-        .from('player_cars')
-        .select('car_id')
-        .eq('player_id', player.id)
-        .limit(1)
-        .single();
-
-      if (!carData) {
-        alert('You need to own at least one car to race');
-        return;
-      }
-
-      // Add participant
-      const { error: joinError } = await supabase
-        .from('race_participants')
-        .insert({
-          race_id: raceId,
-          player_id: player.id,
-          car_id: carData.car_id,
-        });
-      if (joinError) throw joinError;
-
-      // Increment current_players count
+      // Update favorite
       await supabase
-        .from('multiplayer_races')
-        .update({ current_players: raceData.current_players + 1 })
-        .eq('id', raceId);
+        .from('player_cars')
+        .update({ is_favorite: false })
+        .eq('player_id', player.id);
 
-      await loadRaces();
-      alert('Joined race! Waiting for the host to start...');
+      const { error } = await supabase
+        .from('player_cars')
+        .update({ is_favorite: true })
+        .eq('car_id', carId)
+        .eq('player_id', player.id);
+
+      if (error) throw error;
+      setSelectedFavoriteCar(carId);
+
+      // Reload
+      const { data: carsData } = await supabase
+        .from('player_cars')
+        .select(`
+          id,
+          car_id,
+          is_favorite,
+          cars(id, name, color, description, speed, acceleration, handling, unlock_level, unlock_cost)
+        `)
+        .eq('player_id', player.id);
+
+      setPlayerCars(carsData || []);
     } catch (error) {
-      console.error('Error joining race:', error);
-      alert('Failed to join race');
+      console.error('Error setting favorite:', error);
     }
   };
 
-  const handleBack = () => setCurrentPage('home');
-
-  const getDifficultyColor = (difficulty: number) => {
-    if (difficulty <= 1) return 'bg-green-600';
-    if (difficulty <= 2) return 'bg-yellow-600';
-    return 'bg-red-600';
-  };
-
-  const getDifficultyLabel = (difficulty: number) => {
-    if (difficulty <= 1) return 'EASY';
-    if (difficulty <= 2) return 'NORMAL';
-    return 'HARD';
-  };
-
-  if (isLoading && races.length === 0) {
-    return (
-      <div className="min-h-screen bg-gradient-to-br from-slate-900 to-slate-800 flex items-center justify-center">
-        <div className="text-white text-center">
-          <div className="animate-spin text-4xl mb-4">⏳</div>
-          <p>Loading multiplayer lobby...</p>
-        </div>
-      </div>
-    );
-  }
+  const ownedCarIds = new Set(playerCars.map((pc) => pc.cars.id));
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 p-8">
-      <div className="container mx-auto max-w-4xl">
+      <div className="container mx-auto">
         {/* Header */}
         <div className="mb-8">
           <button
@@ -233,100 +162,153 @@ export const MultiplayerLobbyPage = () => {
           >
             ← Back to Home
           </button>
-          <h1 className="text-5xl font-bold text-white mb-2">MULTIPLAYER RACES</h1>
-          <p className="text-slate-400">Join other players or create a new race</p>
+          <h1 className="text-5xl font-bold text-white mb-2">YOUR GARAGE</h1>
+          <p className="text-slate-400">Manage your cars and unlock new ones</p>
         </div>
 
-        {/* Create Race Card */}
-        <Card className="bg-slate-700/50 border-cyan-500/30 p-6 mb-8">
-          <h2 className="text-2xl font-bold text-white mb-4">CREATE NEW RACE</h2>
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
-            <div className="md:col-span-3">
-              <label className="block text-cyan-400 text-sm font-semibold mb-2">SELECT TRACK</label>
-              <select
-                value={selectedTrack}
-                onChange={(e) => setSelectedTrack(e.target.value)}
-                className="w-full px-4 py-2 bg-slate-800 text-white rounded-lg border border-slate-600 focus:border-cyan-400 outline-none"
-              >
-                <option value="">Choose a track...</option>
-                {tracks.map((track) => (
-                  <option key={track.id} value={track.id}>
-                    {track.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <Button
-              onClick={handleCreateRace}
-              disabled={!selectedTrack || creatingRace}
-              className="w-full bg-cyan-600 hover:bg-cyan-700 text-white font-bold py-2 disabled:opacity-50"
-            >
-              {creatingRace ? 'Creating...' : 'Create Race'}
-            </Button>
-          </div>
-        </Card>
-
-        {/* Available Races */}
-        <div>
-          <h2 className="text-2xl font-bold text-white mb-4">AVAILABLE RACES</h2>
-          {races.length === 0 ? (
-            <Card className="bg-slate-700/50 border-slate-600 p-8 text-center">
-              <p className="text-slate-400">No races available. Create one to get started!</p>
-            </Card>
-          ) : (
-            <div className="space-y-4">
-              {races.map((race) => (
+        {/* Owned Cars */}
+        {!isLoading && playerCars.length > 0 && (
+          <div className="mb-12">
+            <h2 className="text-3xl font-bold text-white mb-6">OWNED CARS</h2>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {playerCars.map((playerCar) => (
                 <Card
-                  key={race.id}
-                  className="bg-slate-700/50 border-slate-600 p-6 hover:border-cyan-500 transition"
+                  key={playerCar.id}
+                  className={`p-6 transition cursor-pointer ${
+                    selectedFavoriteCar === playerCar.cars.id
+                      ? 'bg-yellow-600/30 border-yellow-400 ring-2 ring-yellow-400'
+                      : 'bg-slate-700/50 border-slate-600 hover:border-cyan-500'
+                  }`}
+                  onClick={() => handleSetFavorite(playerCar.cars.id)}
                 >
-                  <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-center">
-                    {/* Track Info */}
-                    <div>
-                      <p className="text-cyan-400 text-sm font-semibold mb-1">TRACK</p>
-                      <p className="text-white font-bold">{race.tracks?.name || 'Unknown'}</p>
-                      {race.tracks && (
-                        <p className={`text-xs text-white font-bold px-2 py-1 rounded mt-2 w-fit ${getDifficultyColor(race.tracks.difficulty)}`}>
-                          {getDifficultyLabel(race.tracks.difficulty)}
-                        </p>
-                      )}
-                    </div>
+                  {/* Car Visual */}
+                  <div
+                    className="w-full h-32 rounded-lg mb-4 flex items-center justify-center text-5xl"
+                    style={{ backgroundColor: playerCar.cars.color }}
+                  >
+                    🏎️
+                  </div>
 
-                    {/* Host Info */}
-                    <div>
-                      <p className="text-cyan-400 text-sm font-semibold mb-1">HOST</p>
-                      <p className="text-white font-bold">{race.profiles?.username || 'Unknown'}</p>
-                      <p className="text-slate-400 text-sm">Level {race.profiles?.level || 0}</p>
-                    </div>
+                  <h3 className="text-white font-bold text-xl mb-2">{playerCar.cars.name}</h3>
+                  <p className="text-slate-300 text-sm mb-4">{playerCar.cars.description}</p>
 
-                    {/* Players */}
-                    <div>
-                      <p className="text-cyan-400 text-sm font-semibold mb-1">PLAYERS</p>
-                      <p className="text-2xl font-bold text-white">
-                        {race.current_players}/{race.max_players}
-                      </p>
+                  {/* Stats */}
+                  <div className="space-y-1 text-sm mb-4">
+                    <div className="flex justify-between text-cyan-400">
+                      <span>Speed:</span>
+                      <span>{playerCar.cars.speed}/10</span>
                     </div>
-
-                    {/* Join Button */}
-                    <div className="text-right">
-                      <Button
-                        onClick={() => handleJoinRace(race.id)}
-                        disabled={race.current_players >= race.max_players}
-                        className={`font-bold py-2 px-6 ${
-                          race.current_players >= race.max_players
-                            ? 'bg-slate-600 text-slate-400 cursor-not-allowed'
-                            : 'bg-green-600 hover:bg-green-700 text-white'
-                        }`}
-                      >
-                        {race.current_players >= race.max_players ? 'FULL' : 'JOIN RACE'}
-                      </Button>
+                    <div className="flex justify-between text-cyan-400">
+                      <span>Acceleration:</span>
+                      <span>{playerCar.cars.acceleration}/10</span>
+                    </div>
+                    <div className="flex justify-between text-cyan-400">
+                      <span>Handling:</span>
+                      <span>{playerCar.cars.handling}/10</span>
                     </div>
                   </div>
+
+                  {selectedFavoriteCar === playerCar.cars.id && (
+                    <div className="text-center text-yellow-400 font-bold">⭐ FAVORITE</div>
+                  )}
                 </Card>
               ))}
             </div>
-          )}
-        </div>
+          </div>
+        )}
+
+        {/* Available Cars to Buy */}
+        {!isLoading && (
+          <div>
+            <h2 className="text-3xl font-bold text-white mb-6">AVAILABLE CARS</h2>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {cars
+                .filter((car) => !ownedCarIds.has(car.id))
+                .map((car) => {
+                  const canUnlock = !player || player.level >= car.unlock_level;
+                  const canAfford = !player || player.credits >= car.unlock_cost;
+
+                  return (
+                    <Card
+                      key={car.id}
+                      className={`p-6 transition ${
+                        canUnlock && canAfford
+                          ? 'bg-slate-700/50 border-slate-600 hover:border-green-500'
+                          : 'bg-slate-800/50 border-slate-700 opacity-60'
+                      }`}
+                    >
+                      {/* Car Visual */}
+                      <div
+                        className="w-full h-32 rounded-lg mb-4 flex items-center justify-center text-5xl opacity-70"
+                        style={{ backgroundColor: car.color }}
+                      >
+                        🏎️
+                      </div>
+
+                      <h3 className="text-white font-bold text-xl mb-2">{car.name}</h3>
+                      <p className="text-slate-300 text-sm mb-4">{car.description}</p>
+
+                      {/* Stats */}
+                      <div className="space-y-1 text-sm mb-4">
+                        <div className="flex justify-between text-cyan-400">
+                          <span>Speed:</span>
+                          <span>{car.speed}/10</span>
+                        </div>
+                        <div className="flex justify-between text-cyan-400">
+                          <span>Acceleration:</span>
+                          <span>{car.acceleration}/10</span>
+                        </div>
+                        <div className="flex justify-between text-cyan-400">
+                          <span>Handling:</span>
+                          <span>{car.handling}/10</span>
+                        </div>
+                      </div>
+
+                      {/* Requirements */}
+                      <div className="border-t border-slate-600 pt-4 mb-4">
+                        <div className="flex justify-between items-center mb-2">
+                          <span className="text-slate-400 text-sm">Level Required:</span>
+                          <span className={canUnlock ? 'text-green-400 font-bold' : 'text-red-400 font-bold'}>
+                            {car.unlock_level}
+                          </span>
+                        </div>
+                        <div className="flex justify-between items-center">
+                          <span className="text-slate-400 text-sm">Cost:</span>
+                          <span className={canAfford ? 'text-yellow-400 font-bold' : 'text-red-400 font-bold'}>
+                            ${car.unlock_cost}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Buy Button */}
+                      <Button
+                        onClick={() => handleBuyCar(car)}
+                        disabled={!canUnlock || !canAfford}
+                        className={`w-full font-bold py-2 ${
+                          canUnlock && canAfford
+                            ? 'bg-green-600 hover:bg-green-700 text-white'
+                            : 'bg-slate-600 text-slate-400 cursor-not-allowed'
+                        }`}
+                      >
+                        {!canUnlock
+                          ? `Unlock at Level ${car.unlock_level}`
+                          : !canAfford
+                          ? 'Not Enough Credits'
+                          : 'Buy Now'}
+                      </Button>
+                    </Card>
+                  );
+                })}
+            </div>
+          </div>
+        )}
+
+        {isLoading && (
+          <div className="text-center text-cyan-400">
+            <div className="inline-block animate-spin text-3xl mb-4">⏳</div>
+            <p>Loading garage...</p>
+          </div>
+        )}
       </div>
     </div>
   );

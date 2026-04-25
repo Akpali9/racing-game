@@ -1,37 +1,53 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { useGameStore } from '@/lib/store/gameStore';
+import { createClient } from '@/lib/supabase/client';
 import { useRouter } from 'next/navigation';
 
 export const HomePage = () => {
   const [isLoading, setIsLoading] = useState(false);
-  const setCurrentPage = useGameStore((state) => state.setCurrentPage);
-  const player = useGameStore((state) => state.player);
+  const { player, setPlayer, setCurrentPage, reset } = useGameStore();
   const router = useRouter();
 
-  const handleStartRace = () => {
-    setCurrentPage('car-select');
-  };
+  // Fetch player data if not already in store (e.g., after page refresh)
+  useEffect(() => {
+    const loadPlayer = async () => {
+      if (player) return; // Already loaded
 
-  const handleProfile = () => {
-    setCurrentPage('profile');
-  };
+      const supabase = createClient();
+      const { data: { user } } = await supabase.auth.getUser();
+      if (user) {
+        const { data: profile } = await supabase
+          .from('profiles')
+          .select('*')
+          .eq('id', user.id)
+          .single();
+        if (profile) setPlayer(profile);
+      }
+    };
+    loadPlayer();
+  }, [player, setPlayer]);
 
-  const handleGarage = () => {
-    setCurrentPage('garage');
-  };
-
-  const handleMultiplayer = () => {
-    setCurrentPage('multiplayer');
-  };
+  const handleStartRace = () => setCurrentPage('car-select');
+  const handleProfile = () => setCurrentPage('profile');
+  const handleGarage = () => setCurrentPage('garage');
+  const handleMultiplayer = () => setCurrentPage('multiplayer');
 
   const handleLogout = async () => {
     setIsLoading(true);
-    await fetch('/auth/logout', { method: 'POST' });
-    router.push('/auth/login');
+    try {
+      const supabase = createClient();
+      await supabase.auth.signOut();
+      reset(); // Clear all game state
+      router.push('/auth/login');
+    } catch (error) {
+      console.error('Logout failed:', error);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -70,7 +86,7 @@ export const HomePage = () => {
         </div>
 
         {/* Player Info */}
-        {player && (
+        {player ? (
           <div className="mb-8">
             <Card className="bg-slate-700/50 border-cyan-500/30 p-6">
               <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
@@ -97,6 +113,8 @@ export const HomePage = () => {
               </div>
             </Card>
           </div>
+        ) : (
+          <div className="mb-8 text-center text-white">Loading player data...</div>
         )}
 
         {/* Main Menu */}
@@ -152,7 +170,7 @@ export const HomePage = () => {
           </Card>
 
           <Card className="bg-slate-700/50 border-slate-600 hover:border-slate-500 transition p-6 cursor-pointer"
-            onClick={() => setCurrentPage('garage')}>
+            onClick={handleGarage}>
             <div className="text-4xl mb-2">🏆</div>
             <h3 className="text-white font-bold">GARAGE</h3>
             <p className="text-slate-400 text-sm">Manage Cars</p>
@@ -161,7 +179,7 @@ export const HomePage = () => {
           <Card className="bg-slate-700/50 border-slate-600 hover:border-slate-500 transition p-6">
             <div className="text-4xl mb-2">📊</div>
             <h3 className="text-white font-bold">STATS</h3>
-            <p className="text-slate-400 text-sm">View Leaderboards</p>
+            <p className="text-slate-400 text-sm">Leaderboards</p>
           </Card>
 
           <Card className="bg-slate-700/50 border-slate-600 hover:border-slate-500 transition p-6">

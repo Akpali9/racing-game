@@ -4,19 +4,12 @@ import { Canvas } from '@react-three/fiber';
 import { Environment, PerspectiveCamera, Sky, Text } from '@react-three/drei';
 import { Physics, RigidBody, CuboidCollider } from '@react-three/rapier';
 import { useRef, useEffect, useState } from 'react';
-import { Vector3, Group } from 'three';
+import { Vector3 } from 'three';
 import { useGameStore } from '@/lib/store/gameStore';
+import { createClient } from '@/lib/supabase/client';
 
-interface PlayerCar {
-  position: [number, number, number];
-  rotation: [number, number, number];
-  velocity: Vector3;
-  id: string;
-  name: string;
-}
-
+// ---------- Track Component ----------
 const Track = ({ trackType }: { trackType: string }) => {
-  // Simple track geometry based on type
   if (trackType === 'city') {
     return (
       <group>
@@ -99,17 +92,18 @@ const Track = ({ trackType }: { trackType: string }) => {
   );
 };
 
+// ---------- Player Car with speed reporting ----------
 const PlayerCar = ({
   position = [0, 1, -30],
   color = '#FF0000',
+  onSpeedChange,
 }: {
   position?: [number, number, number];
   color?: string;
+  onSpeedChange?: (speed: number) => void;
 }) => {
   const ref = useRef<any>(null);
   const keysPressed = useRef<Record<string, boolean>>({});
-  const [speed, setSpeed] = useState(0);
-  const [position2D, setPosition2D] = useState(position);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -156,19 +150,16 @@ const PlayerCar = ({
       }
 
       ref.current.setLinvel({ x: newVelX, y: currentVel.y, z: newVelZ }, true);
-      setSpeed(Math.abs(newVelZ) * 100);
-      
-      // Update position for UI
-      const pos = ref.current.translation();
-      setPosition2D([pos.x, pos.y, pos.z]);
-    }, 16); // ~60 FPS
+      const speedKmh = Math.abs(newVelZ) * 100;
+      onSpeedChange?.(speedKmh);
+    }, 16);
 
     return () => {
       clearInterval(gameLoop);
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
     };
-  }, []);
+  }, [onSpeedChange]);
 
   return (
     <RigidBody ref={ref} position={position} restitution={0.2} friction={1}>
@@ -193,14 +184,13 @@ const PlayerCar = ({
   );
 };
 
+// ---------- AI Car (simplified, no textGeometry) ----------
 const AICar = ({
   position = [5, 1, -20],
   color = '#0000FF',
-  name = 'AI Opponent',
 }: {
   position?: [number, number, number];
   color?: string;
-  name?: string;
 }) => {
   const ref = useRef<any>(null);
 
@@ -208,7 +198,6 @@ const AICar = ({
     const interval = setInterval(() => {
       if (!ref.current) return;
 
-      // AI follows a simple path forward with some randomness
       const currentVel = ref.current.linvel();
       const randomLaneChange = (Math.random() - 0.5) * 0.2;
 
@@ -237,27 +226,28 @@ const AICar = ({
         <boxGeometry args={[2, 0.8, 1.5]} />
         <meshStandardMaterial color={color} opacity={0.8} transparent />
       </mesh>
-
-      <mesh position={[0, 2.5, 0]}>
-        <textGeometry args={[name, { size: 0.3, height: 0.1 }]} />
-        <meshStandardMaterial color="#ffffff" />
-      </mesh>
     </RigidBody>
   );
 };
 
+// ---------- Main Racing Scene ----------
 export const RacingScene = () => {
-  const selectedTrack = useGameStore((state) => state.selectedTrack);
-  const selectedCar = useGameStore((state) => state.selectedCar);
-  const setCurrentPage = useGameStore((state) => state.setCurrentPage);
-  const setRaceResults = useGameStore((state) => state.setRaceResults);
-  
+  const {
+    selectedTrack,
+    selectedCar,
+    raceId,
+    setRaceResults,
+    setCurrentPage,
+    setRaceId,
+  } = useGameStore();
+
   const [currentSpeed, setCurrentSpeed] = useState(0);
   const [raceTime, setRaceTime] = useState(0);
-  const [position, setPosition] = useState(1);
+  const [position, setPosition] = useState(1); // For now, you can calculate actual position from Z values
 
   const trackType = selectedTrack?.track_data?.type || 'city';
 
+  // Timer
   useEffect(() => {
     const timer = setInterval(() => {
       setRaceTime((t) => t + 1);
@@ -271,29 +261,41 @@ export const RacingScene = () => {
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
-  const handleFinish = () => {
-    // Calculate race results based on final position and time
-    const baseXP = 100;
-    const baseCredits = 500;
-    
-    // Adjust XP and credits based on position
-    const positionMultiplier = {
+  const handleFinish = async () => {
+    // Calculate rewards
+    const positionMultiplier: Record<number, number> = {
       1: 2.0,
       2: 1.5,
       3: 1.2,
       4: 1.0,
-    }[position as keyof typeof positionMultiplier] || 0.8;
+    };
+    const multiplier = positionMultiplier[position] || 0.8;
+    const xpEarned = Math.floor(100 * multiplier);
+    const creditsEarned = Math.floor(500 * multiplier);
 
-    const xpEarned = Math.floor(baseXP * positionMultiplier);
-    const creditsEarned = Math.floor(baseCredits * positionMultiplier);
+    // Save to Supabase
+    try {
+      const supabase = createClient();
+      const { data: { user } } = await supabase.auth.getUser();
+      if (user && raceId) {
+        await supabase
+          .from('races')
+          .update({
+            finish_position: position,
+            finish_time: raceTime,
+            xp_earned: xpEarned,
+            credits_earned: creditsEarned,
+            status: 'completed',
+            completed_at: new Date().toISOString(),
+          })
+          .eq('id', raceId);
+      }
+    } catch (err) {
+      console.error('Failed to save race results:', err);
+    }
 
-    setRaceResults({
-      position,
-      time: raceTime,
-      xpEarned,
-      creditsEarned,
-    });
-
+    setRaceResults({ position, time: raceTime, xpEarned, creditsEarned });
+    setRaceId(null);
     setCurrentPage('results');
   };
 
@@ -308,52 +310,43 @@ export const RacingScene = () => {
           <Track trackType={trackType} />
 
           {/* Player car */}
-          <PlayerCar position={[0, 1, -30]} color={selectedCar?.color || '#FF0000'} />
+          <PlayerCar
+            position={[0, 1, -30]}
+            color={selectedCar?.color || '#FF0000'}
+            onSpeedChange={setCurrentSpeed}
+          />
 
-          {/* AI Opponents */}
-          <AICar position={[-5, 1, -20]} color="#0000FF" name="CPU 1" />
-          <AICar position={[5, 1, -10]} color="#00FF00" name="CPU 2" />
-          <AICar position={[-8, 1, 0]} color="#FFFF00" name="CPU 3" />
+          {/* AI opponents (simplified) */}
+          <AICar position={[-5, 1, -20]} color="#0000FF" />
+          <AICar position={[5, 1, -10]} color="#00FF00" />
+          <AICar position={[-8, 1, 0]} color="#FFFF00" />
         </Physics>
 
-        {/* Lighting */}
         <ambientLight intensity={0.6} />
-        <directionalLight position={[100, 100, 50]} intensity={1} shadow={{ mapSize: 2048 }} />
+        <directionalLight position={[100, 100, 50]} intensity={1} />
       </Canvas>
 
-      {/* Top Info */}
+      {/* UI Overlays */}
       <div className="absolute top-4 left-4 text-white font-bold bg-slate-900/70 p-4 rounded-lg backdrop-blur">
         <div className="text-2xl mb-2">{selectedTrack?.name}</div>
         <div className="text-sm text-cyan-400">Car: {selectedCar?.name}</div>
       </div>
 
-      {/* Speedometer */}
       <div className="absolute bottom-4 left-4 bg-slate-900/70 p-6 rounded-lg backdrop-blur text-white font-bold">
         <div className="text-3xl text-red-500 mb-2">{currentSpeed.toFixed(0)} km/h</div>
         <div className="text-xs text-slate-400">SPEED</div>
       </div>
 
-      {/* Race Timer */}
       <div className="absolute bottom-4 right-4 bg-slate-900/70 p-6 rounded-lg backdrop-blur text-white font-bold text-center">
         <div className="text-3xl text-cyan-400 mb-2">{formatTime(raceTime)}</div>
         <div className="text-xs text-slate-400">TIME</div>
       </div>
 
-      {/* Position */}
       <div className="absolute top-4 right-4 bg-slate-900/70 p-4 rounded-lg backdrop-blur text-white font-bold text-center">
         <div className="text-5xl text-yellow-400 mb-1">{position}</div>
         <div className="text-xs text-slate-400">POSITION</div>
       </div>
 
-      {/* Controls Info */}
-      <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 text-white font-bold text-center pointer-events-none">
-        <div className="bg-slate-900/50 p-4 rounded-lg backdrop-blur text-sm">
-          <p className="mb-2">CONTROLS</p>
-          <p>W/↑ Accelerate | S/↓ Brake | A/← Left | D/→ Right</p>
-        </div>
-      </div>
-
-      {/* Finish Button */}
       <div className="absolute bottom-4 left-1/2 transform -translate-x-1/2">
         <button
           onClick={handleFinish}

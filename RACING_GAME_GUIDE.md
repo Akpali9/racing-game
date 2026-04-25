@@ -184,9 +184,6 @@ pnpm build
 pnpm start
 ```
 
-## License
-
-This project is built on v0.app platform and uses open-source libraries.
 
 ## Support
 

@@ -1,3 +1,4 @@
+// lib/store/gameStore.ts
 import { create } from 'zustand';
 
 export interface Car {
@@ -46,6 +47,7 @@ export interface GameState {
   
   // Race Data
   raceInProgress: boolean;
+  raceId: string | null;          // <-- added for tracking current race
   raceResults: {
     position: number;
     time: number;
@@ -70,6 +72,7 @@ export interface GameState {
   setCars: (cars: Car[]) => void;
   setTracks: (tracks: Track[]) => void;
   setRaceInProgress: (inProgress: boolean) => void;
+  setRaceId: (id: string | null) => void;   // <-- added
   setRaceResults: (results: GameState['raceResults']) => void;
   setAiDifficulty: (difficulty: GameState['aiDifficulty']) => void;
   setOpponents: (opponents: GameState['opponents']) => void;
@@ -86,6 +89,7 @@ const initialState = {
   cars: [],
   tracks: [],
   raceInProgress: false,
+  raceId: null,                     // <-- added
   raceResults: null,
   aiDifficulty: 'normal' as const,
   opponents: [],
@@ -101,6 +105,7 @@ export const useGameStore = create<GameState>((set) => ({
   setCars: (cars) => set({ cars }),
   setTracks: (tracks) => set({ tracks }),
   setRaceInProgress: (inProgress) => set({ raceInProgress: inProgress }),
+  setRaceId: (id) => set({ raceId: id }),   // <-- added
   setRaceResults: (results) => set({ raceResults: results }),
   setAiDifficulty: (difficulty) => set({ aiDifficulty: difficulty }),
   setOpponents: (opponents) => set({ opponents }),

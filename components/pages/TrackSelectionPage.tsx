@@ -1,19 +1,23 @@
 'use client';
 
-import { useState, useEffect } from 'react'; // added useEffect
+import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { useGameStore, type Track } from '@/lib/store/gameStore';
 import { createClient } from '@/lib/supabase/client';
 
 export const TrackSelectionPage = () => {
-  const tracks = useGameStore((state) => state.tracks);
-  const selectedTrack = useGameStore((state) => state.selectedTrack);
-  const selectedCar = useGameStore((state) => state.selectedCar);
-  const setSelectedTrack = useGameStore((state) => state.setSelectedTrack);
-  const setTracks = useGameStore((state) => state.setTracks); // add this
-  const setCurrentPage = useGameStore((state) => state.setCurrentPage);
-  const setRaceInProgress = useGameStore((state) => state.setRaceInProgress);
+  const {
+    tracks,
+    selectedTrack,
+    selectedCar,
+    setSelectedTrack,
+    setTracks,
+    setCurrentPage,
+    setRaceInProgress,
+    setRaceId,
+  } = useGameStore();
+
   const [aiDifficulty, setAiDifficulty] = useState('normal');
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -47,36 +51,53 @@ export const TrackSelectionPage = () => {
   };
 
   const handleStartRace = async () => {
-    if (!selectedTrack || !selectedCar) return;
+    console.log('Start race clicked');
+    console.log('selectedTrack:', selectedTrack);
+    console.log('selectedCar:', selectedCar);
+
+    if (!selectedTrack || !selectedCar) {
+      setError('Please select a car and a track first');
+      return;
+    }
 
     setStarting(true);
     setError(null);
+
     try {
       const supabase = createClient();
-      const { data: { user } } = await supabase.auth.getUser();
+      const { data: { user }, error: userError } = await supabase.auth.getUser();
 
+      if (userError) throw userError;
       if (!user) {
         setError('You must be logged in to race');
         return;
       }
 
-      // Insert a new race record
-      const { error: insertError } = await supabase.from('races').insert({
+      const raceData = {
         track_id: selectedTrack.id,
         player_id: user.id,
         car_id: selectedCar.id,
         ai_difficulty: aiDifficulty,
         status: 'in_progress',
         started_at: new Date().toISOString(),
-      });
+      };
+      console.log('Inserting race record:', raceData);
+
+      const { data: newRace, error: insertError } = await supabase
+        .from('races')
+        .insert(raceData)
+        .select()
+        .single();
 
       if (insertError) throw insertError;
 
+      console.log('Race created successfully:', newRace);
+      setRaceId(newRace.id);
       setRaceInProgress(true);
       setCurrentPage('racing');
     } catch (err) {
       console.error('Failed to start race:', err);
-      setError('Could not start race. Please try again.');
+      setError(`Could not start race: ${err instanceof Error ? err.message : 'Unknown error'}`);
     } finally {
       setStarting(false);
     }
@@ -130,7 +151,7 @@ export const TrackSelectionPage = () => {
         {/* Car Info */}
         <Card className="bg-slate-700/50 border-cyan-500/30 p-4 mb-8">
           <p className="text-cyan-400 font-semibold">
-            Car Selected: <span className="text-white">{selectedCar?.name}</span>
+            Car Selected: <span className="text-white">{selectedCar?.name || 'None'}</span>
           </p>
         </Card>
 
@@ -190,17 +211,14 @@ export const TrackSelectionPage = () => {
                     {getDifficultyLabel(track.difficulty)}
                   </span>
                 </div>
-
                 <div className="flex justify-between items-center">
                   <span className="text-cyan-400 text-sm font-semibold">LENGTH</span>
                   <span className="text-white font-semibold">{track.length_km} km</span>
                 </div>
-
                 <div className="flex justify-between items-center">
                   <span className="text-cyan-400 text-sm font-semibold">TURNS</span>
                   <span className="text-white font-semibold">{track.track_data?.turns || 0}</span>
                 </div>
-
                 {track.track_data?.weather && (
                   <div className="flex justify-between items-center">
                     <span className="text-cyan-400 text-sm font-semibold">WEATHER</span>

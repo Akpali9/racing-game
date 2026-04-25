@@ -12,6 +12,7 @@ create table if not exists public.profiles (
   created_at timestamp with time zone default now()
 );
 
+
 alter table public.profiles enable row level security;
 
 create policy "profiles_select_own" on public.profiles for select using (true);

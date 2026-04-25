@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react'; // added useEffect
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { useGameStore, type Track } from '@/lib/store/gameStore';
@@ -11,11 +11,36 @@ export const TrackSelectionPage = () => {
   const selectedTrack = useGameStore((state) => state.selectedTrack);
   const selectedCar = useGameStore((state) => state.selectedCar);
   const setSelectedTrack = useGameStore((state) => state.setSelectedTrack);
+  const setTracks = useGameStore((state) => state.setTracks); // add this
   const setCurrentPage = useGameStore((state) => state.setCurrentPage);
   const setRaceInProgress = useGameStore((state) => state.setRaceInProgress);
   const [aiDifficulty, setAiDifficulty] = useState('normal');
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loadingTracks, setLoadingTracks] = useState(false);
+
+  // Fetch tracks from Supabase when component mounts
+  useEffect(() => {
+    const fetchTracks = async () => {
+      if (tracks.length > 0) return; // already loaded
+      setLoadingTracks(true);
+      try {
+        const supabase = createClient();
+        const { data, error: fetchError } = await supabase
+          .from('tracks')
+          .select('*')
+          .order('difficulty', { ascending: true });
+        if (fetchError) throw fetchError;
+        if (data) setTracks(data as Track[]);
+      } catch (err) {
+        console.error('Failed to load tracks:', err);
+        setError('Could not load tracks. Please refresh.');
+      } finally {
+        setLoadingTracks(false);
+      }
+    };
+    fetchTracks();
+  }, [tracks.length, setTracks]);
 
   const handleSelectTrack = (track: Track) => {
     setSelectedTrack(track);
@@ -61,7 +86,6 @@ export const TrackSelectionPage = () => {
     setCurrentPage('car-select');
   };
 
-  // Helper functions for difficulty UI
   const getDifficultyColor = (difficulty: string) => {
     switch (difficulty) {
       case 'easy': return 'bg-green-600';
@@ -76,6 +100,17 @@ export const TrackSelectionPage = () => {
     if (level <= 2) return 'NORMAL';
     return 'HARD';
   };
+
+  if (loadingTracks) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-slate-900 to-slate-800 flex items-center justify-center">
+        <div className="text-white text-center">
+          <div className="animate-spin text-4xl mb-4">⏳</div>
+          <p>Loading tracks...</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 p-8">

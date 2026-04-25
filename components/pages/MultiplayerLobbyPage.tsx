@@ -6,6 +6,7 @@ import { Card } from '@/components/ui/card';
 import { useGameStore } from '@/lib/store/gameStore';
 import { createClient } from '@/lib/supabase/client';
 
+
 interface MultiplayerRace {
   id: string;
   track_id: string;
